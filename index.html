@@ -36,11 +36,25 @@
   .tile.big img { object-fit:contain; }
   .tile.big .cap { font-size:1rem; }
 
-  /* scanlines (toggle) */
+  /* scanlines (toggle). WebGL version lives in crt.js; this CSS is the no-WebGL fallback. */
   .tile::after, .monitor::after { content:""; position:absolute; inset:0; pointer-events:none; z-index:1; display:none;
-        background:repeating-linear-gradient(to bottom, rgba(0,0,0,.12) 0 1px, transparent 1px 3px); }
-  body.crt .tile::after, body.crt .monitor::after { display:block; }
+        background:repeating-linear-gradient(to bottom, rgba(0,0,0,.22) 0 1px, transparent 1px 3px); }
+  .tile::before, .monitor::before { content:""; position:absolute; inset:0; pointer-events:none; z-index:1; display:none;
+        background:radial-gradient(ellipse at center, transparent 58%, rgba(0,0,0,.35)); }
+  body.crt .tile, body.crt .monitor { border-radius:8px; }
+  body.crt .tile::after, body.crt .monitor::after,
+  body.crt .tile::before, body.crt .monitor::before { display:block; }
+  body.crt-gl .tile::after, body.crt-gl .monitor::after,
+  body.crt-gl .tile::before, body.crt-gl .monitor::before { display:none !important; }
   #crt[aria-pressed="true"] { background:var(--ink); color:var(--bg); border-color:var(--ink); }
+
+  /* WebGL CRT canvases (crt.js). Gated on body.crt too, so switching the
+     scanlines button off restores the plain view even though crt-gl persists. */
+  #crtOverlay { position:fixed; inset:0; width:100%; height:100%; z-index:60; pointer-events:none; display:none; }
+  canvas.gl { position:absolute; inset:0; width:100%; height:100%; z-index:1; display:none; }
+  body.crt.crt-gl #crtOverlay, body.crt.crt-gl canvas.gl { display:block; }
+  body.crt.crt-gl .monitor > img, body.crt.crt-gl .tile.big > img { visibility:hidden; }
+  body.crt.crt-gl .nosignal { background:transparent; z-index:2; }
 
   /* rotate view */
   #rotate { display:flex; flex-direction:column; align-items:center; gap:12px; }
@@ -77,6 +91,7 @@
 <div id="rotate" hidden>
   <div class="monitor" id="monitor">
     <img id="rImg" alt="">
+    <canvas id="glMonitor" class="gl" aria-hidden="true"></canvas>
     <div class="nosignal" id="rNo">No signal</div>
     <div class="osd top"><span class="rec"><span class="dot"></span><span id="rName"></span></span><span id="clock"></span></div>
     <div class="osd bottom"><span id="rIdx"></span><span id="rAge"></span></div>
@@ -96,6 +111,9 @@
   </div>
 </div>
 
+<canvas id="crtOverlay" aria-hidden="true"></canvas>
+
+<script src="crt.js" defer></script>
 <script>
 const API = "https://mkt-api.gcu.edu/linecam/api/v1/images";
 const EXCLUDE = null;   // optional: a regex like /mail center/i hides matching cameras (tested against "name location")
