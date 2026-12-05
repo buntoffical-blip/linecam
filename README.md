@@ -1,5 +1,6 @@
 # linecam
 Linecam webpage coded with Claude to view the linecams in a cool way
+I recommend 80% page zoom for the full "batman camera look"
 
 use this to check how long the line is for Qdoba idk
 
