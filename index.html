@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Line Cams</title>
+<style>
+  :root { --bg:#14171a; --panel:#1d2227; --line:#2c333a; --ink:#e8e4d8; --dim:#8b9097; --rec:#e5483b; --stale:#d9a441; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:"Courier New",monospace; padding:12px; }
+  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
+  h1 { font-size:1rem; font-weight:normal; margin:0 auto 0 0; color:var(--dim); }
+  select, button { background:var(--panel); color:var(--ink); border:1px solid var(--line); padding:8px 12px; font:inherit; cursor:pointer; }
+  select:hover, button:hover { border-color:var(--dim); }
+  :focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+  .seg { display:inline-flex; }
+  .seg button + button { border-left:0; }
+  .seg button[aria-pressed="true"] { background:var(--ink); color:var(--bg); border-color:var(--ink); }
+  [hidden] { display:none !important; }
+  #msg { color:var(--dim); padding:2rem 0; }
+  .dot { display:inline-block; width:.6em; height:.6em; border-radius:50%; background:var(--rec); margin-right:.4em; }
+
+  /* grid view */
+  #grid { display:grid; gap:8px; grid-template-columns:repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+  .tile { position:relative; aspect-ratio:16/9; background:#000; border:1px solid var(--line); overflow:hidden; cursor:pointer; padding:0; display:block; width:100%; }
+  .tile img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .cap { position:absolute; left:0; right:0; z-index:2; padding:4px 8px; font-size:.75rem; text-align:left; display:flex; justify-content:space-between; gap:8px;
+         background:linear-gradient(rgba(0,0,0,.7), transparent); text-shadow:0 1px 2px #000; }
+  .cap.bottom { bottom:0; background:linear-gradient(transparent, rgba(0,0,0,.7)); color:var(--dim); }
+  .cap.top { top:0; }
+  .stale .dot { background:var(--stale); }
+  .stale .age { color:var(--stale); }
+  .nosignal { position:absolute; inset:0; display:none; place-items:center; color:var(--dim); background:#0a0c0e; font-size:.8rem; }
+  .err > .nosignal { display:grid; }
+  .tile.big { position:fixed; inset:12px; z-index:10; aspect-ratio:auto; width:auto; box-shadow:0 0 0 100vmax rgba(0,0,0,.85); }
+  .tile.big img { object-fit:contain; }
+  .tile.big .cap { font-size:1rem; }
+
+  /* scanlines (toggle) */
+  .tile::after, .monitor::after { content:""; position:absolute; inset:0; pointer-events:none; z-index:1; display:none;
+        background:repeating-linear-gradient(to bottom, rgba(0,0,0,.12) 0 1px, transparent 1px 3px); }
+  body.crt .tile::after, body.crt .monitor::after { display:block; }
+  #crt[aria-pressed="true"] { background:var(--ink); color:var(--bg); border-color:var(--ink); }
+
+  /* rotate view */
+  #rotate { display:flex; flex-direction:column; align-items:center; gap:12px; }
+  .monitor { position:relative; width:min(960px,100%); aspect-ratio:16/9; background:#000; border:2px solid var(--line); overflow:hidden; }
+  .monitor img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .osd { position:absolute; left:12px; right:12px; z-index:2; display:flex; justify-content:space-between; gap:12px;
+         font-size:clamp(.7rem,2vw,1rem); text-shadow:0 1px 2px #000; pointer-events:none; }
+  .osd.top { top:10px; } .osd.bottom { bottom:10px; }
+  .rec .dot { animation:blink 1.2s steps(2) infinite; }
+  @keyframes blink { 50% { opacity:0; } }
+  @media (prefers-reduced-motion: reduce) { .rec .dot { animation:none; } }
+  .monitor.stale #rAge { color:var(--stale); }
+  .progress { width:min(960px,100%); height:3px; background:var(--panel); }
+  .progress > div { height:100%; width:0; background:var(--dim); }
+  .bar { width:min(960px,100%); display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .spacer { flex:1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Line Cams</h1>
+  <div class="seg" role="group" aria-label="View">
+    <button id="vGrid" aria-pressed="true">Grid</button>
+    <button id="vRotate" aria-pressed="false">Rotate</button>
+  </div>
+  <select id="loc" aria-label="Building"><option value="">All buildings</option></select>
+  <button id="crt" aria-pressed="false">Scanlines</button>
+  <button id="refresh">Refresh now</button>
+</header>
+
+<div id="msg">Loading cameras...</div>
+<div id="grid"></div>
+
+<div id="rotate" hidden>
+  <div class="monitor" id="monitor">
+    <img id="rImg" alt="">
+    <div class="nosignal" id="rNo">No signal</div>
+    <div class="osd top"><span class="rec"><span class="dot"></span><span id="rName"></span></span><span id="clock"></span></div>
+    <div class="osd bottom"><span id="rIdx"></span><span id="rAge"></span></div>
+  </div>
+  <div class="progress"><div id="bar"></div></div>
+  <div class="bar">
+    <button id="prev">Previous</button>
+    <button id="pause">Pause</button>
+    <button id="next">Next</button>
+    <span class="spacer"></span>
+    <select id="interval" aria-label="Rotate every">
+      <option value="5">5 sec</option>
+      <option value="10" selected>10 sec</option>
+      <option value="20">20 sec</option>
+      <option value="30">30 sec</option>
+    </select>
+  </div>
+</div>
+
+<script>
+const API = "https://mkt-api.gcu.edu/linecam/api/v1/images";
+const EXCLUDE = null;   // optional: a regex like /mail center/i hides matching cameras (tested against "name location")
+const STALE_MIN = 30;                       // flag snapshots older than this
+
+const $ = id => document.getElementById(id);
+const place = c => String(c.location || "").replace(/\s*\(\d+\)\s*$/, "");
+const src = c => c.url + "?v=" + encodeURIComponent(c.updated_at || "");
+const visible = () => {
+  const want = $("loc").value;
+  return cams.filter(c => !want || place(c) === want)
+             .sort((a, b) => place(a).localeCompare(place(b)) || a.description.localeCompare(b.description));
+};
+function age(iso) {
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
+  return { m, text: m < 1 ? "just now" : m < 60 ? m + " min ago" : Math.floor(m / 60) + " hr ago" };
+}
+
+let cams = [], mode = "grid", current = 0, paused = false, seconds = 10, elapsed = 0;
+
+/* ---------- data ---------- */
+async function load() {
+  try {
+    const res = await fetch(API, { credentials: "omit" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    cams = (await res.json()).filter(c => c.active && c.url && !(EXCLUDE && EXCLUDE.test(c.description + " " + c.location)));
+    fillFilter();
+    $("msg").hidden = true;
+    renderGrid();
+    showRotate(current, true);
+  } catch (e) {
+    console.error(e);
+    if (!cams.length) { $("msg").hidden = false; $("msg").textContent = "Couldn't load cameras: " + e.message + ". See the browser console."; }
+  }
+}
+
+function fillFilter() {
+  const sel = $("loc"), keep = sel.value;
+  const places = [...new Set(cams.map(place))].sort();
+  sel.innerHTML = '<option value="">All buildings</option>' + places.map(p => `<option>${p}</option>`).join("");
+  sel.value = places.includes(keep) ? keep : "";
+}
+
+/* ---------- grid view ---------- */
+function renderGrid() {
+  const grid = $("grid");
+  const existing = new Map([...grid.children].map(t => [t.dataset.id, t]));
+  grid.replaceChildren(...visible().map(c => {
+    let t = existing.get(String(c.id));
+    if (!t) {
+      t = document.createElement("button");
+      t.type = "button"; t.dataset.id = c.id; t.className = "tile";
+      t.setAttribute("aria-label", c.description + ", " + place(c) + ". Click to enlarge.");
+      t.innerHTML = '<img alt=""><div class="nosignal">No signal</div>' +
+        '<div class="cap top"><span class="n"></span></div><div class="cap bottom"><span class="p"></span><span class="age"></span></div>';
+      const img = t.querySelector("img");
+      img.addEventListener("error", () => t.classList.add("err"));
+      img.addEventListener("load", () => t.classList.remove("err"));
+      t.onclick = () => t.classList.toggle("big");
+    }
+    const a = age(c.updated_at);
+    t.classList.toggle("stale", a.m > STALE_MIN);
+    t.querySelector(".n").innerHTML = '<span class="dot"></span>' + c.description;
+    t.querySelector(".p").textContent = place(c);
+    t.querySelector(".age").textContent = a.text;
+    const img = t.querySelector("img"), s = src(c);
+    if (img.dataset.src !== s) { img.dataset.src = s; img.src = s; }
+    return t;
+  }));
+}
+
+/* ---------- rotate view ---------- */
+function showRotate(i, keepTimer) {
+  const list = visible();
+  if (!list.length) return;
+  current = (i + list.length) % list.length;
+  const c = list[current], a = age(c.updated_at), img = $("rImg");
+  $("monitor").classList.remove("err");
+  $("rNo").parentElement.classList.toggle("stale", a.m > STALE_MIN);
+  $("rName").textContent = c.description + " - " + place(c);
+  $("rIdx").textContent = "CAM " + (current + 1) + "/" + list.length;
+  $("rAge").textContent = "updated " + a.text;
+  const s = src(c);
+  if (img.dataset.src !== s) { img.dataset.src = s; img.src = s; }
+  if (!keepTimer) elapsed = 0;
+}
+$("rImg").addEventListener("error", () => $("rNo").style.display = "grid");
+$("rImg").addEventListener("load", () => $("rNo").style.display = "none");
+
+setInterval(() => {
+  const d = new Date();
+  $("clock").textContent = d.toLocaleDateString() + "  " + d.toLocaleTimeString();
+  if (mode !== "rotate" || paused) return;
+  elapsed++;
+  $("bar").style.width = Math.min(100, (elapsed / seconds) * 100) + "%";
+  if (elapsed >= seconds) showRotate(current + 1);
+}, 1000);
+
+/* ---------- toggle + controls ---------- */
+function setMode(m) {
+  mode = m;
+  $("grid").hidden = m !== "grid";
+  $("rotate").hidden = m !== "rotate";
+  $("vGrid").setAttribute("aria-pressed", m === "grid");
+  $("vRotate").setAttribute("aria-pressed", m === "rotate");
+  history.replaceState(null, "", "#" + m);
+  if (m === "rotate") showRotate(current);
+}
+$("vGrid").onclick = () => setMode("grid");
+$("vRotate").onclick = () => setMode("rotate");
+$("loc").onchange = () => { current = 0; renderGrid(); showRotate(0); };
+$("crt").onclick = e => {
+  const on = !document.body.classList.contains("crt");
+  document.body.classList.toggle("crt", on);
+  e.currentTarget.setAttribute("aria-pressed", on);
+  try { localStorage.setItem("linecams-crt", on ? "1" : "0"); } catch (_) {}
+};
+try { if (localStorage.getItem("linecams-crt") === "1") $("crt").click(); } catch (_) {}
+$("refresh").onclick = load;
+$("prev").onclick = () => showRotate(current - 1);
+$("next").onclick = () => showRotate(current + 1);
+$("pause").onclick = e => { paused = !paused; e.target.textContent = paused ? "Resume" : "Pause"; };
+$("interval").onchange = e => { seconds = +e.target.value; elapsed = 0; };
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") document.querySelectorAll(".tile.big").forEach(t => t.classList.remove("big"));
+  if (mode !== "rotate" || e.target.tagName === "SELECT") return;
+  if (e.key === "ArrowRight") showRotate(current + 1);
+  if (e.key === "ArrowLeft") showRotate(current - 1);
+  if (e.key === " " && e.target.tagName !== "BUTTON") { e.preventDefault(); $("pause").click(); }
+});
+
+setMode(location.hash === "#rotate" ? "rotate" : "grid");
+load();
+setInterval(load, 60000);                   // snapshots update roughly every 5 min
+</script>
+</body>
+</html>
